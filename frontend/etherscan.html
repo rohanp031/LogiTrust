@@ -1,0 +1,232 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>LogiTrust Etherscan Explorer</title>
+  <style>
+    :root {
+      --bg: #f8f9fa;
+      --nav-bg: #fff;
+      --border: #e7eaf3;
+      --text: #1e2022;
+      --text-muted: #77838f;
+      --primary: #3498db;
+      --primary-hover: #2980b9;
+      --success: #00c9a7;
+      --danger: #de4437;
+      --badge-bg: #eafaf1;
+      --badge-text: #00c9a7;
+      --font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+    body { font-family: var(--font); margin: 0; padding: 0; background: var(--bg); color: var(--text); }
+    .header { background: var(--nav-bg); padding: 15px 40px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; }
+    .logo { font-size: 20px; font-weight: 800; color: #3498db; display: flex; align-items: center; gap: 8px; text-decoration: none; }
+    .logo img { height: 28px; }
+    .search-bar { display: flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; width: 400px; }
+    .search-bar input { border: none; padding: 10px 15px; width: 100%; outline: none; font-size: 14px; }
+    .search-bar button { background: var(--primary); color: white; border: none; padding: 0 15px; cursor: pointer; }
+    
+    .container { max-width: 1200px; margin: 40px auto; padding: 0 20px; }
+    .card { background: white; border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 0.5rem 1.2rem rgba(189,197,209,.2); overflow: hidden; }
+    .card-header { padding: 15px 20px; border-bottom: 1px solid var(--border); font-weight: 600; font-size: 15px; display: flex; justify-content: space-between; align-items: center; }
+    
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th { text-align: left; padding: 12px 20px; background: #f8f9fa; color: var(--text-muted); font-weight: 600; border-bottom: 2px solid var(--border); }
+    td { padding: 12px 20px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    tr:hover { background-color: #f8f9fa; }
+    
+    .hash-link { color: var(--primary); text-decoration: none; font-family: monospace; }
+    .hash-link:hover { color: var(--primary-hover); text-decoration: underline; }
+    
+    .method-badge { background: #f1f2f4; border: 1px solid var(--border); padding: 4px 8px; border-radius: 6px; font-size: 11px; font-weight: 500; display: inline-block; }
+    
+    .status-badge { background: var(--badge-bg); color: var(--badge-text); padding: 4px 8px; border-radius: 6px; font-size: 11px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; }
+    .status-badge.err { background: #fcedec; color: var(--danger); }
+    
+    .value-badge { font-family: monospace; font-size: 12px; }
+    
+    .icon-info { color: var(--text-muted); font-size: 14px; margin-right: 5px; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <a href="dashboard.html" class="logo">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg>
+      LogiScan
+    </a>
+    <div class="search-bar">
+      <input type="text" placeholder="Search by Txn Hash / Block / Address">
+      <button>Search</button>
+    </div>
+  </div>
+
+  <div class="container">
+    <h3 style="margin-top: 0;">Transactions</h3>
+    <p style="color: var(--text-muted); font-size: 14px; margin-bottom: 20px;">A total of <span id="tx-count">0</span> transactions found</p>
+    
+    <div class="card">
+      <div class="card-header">
+        <span>Latest Transactions</span>
+        <span style="font-size: 12px; font-weight: normal; color: var(--text-muted);">Updated just now</span>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>Txn Hash</th>
+            <th>Method</th>
+            <th>Block</th>
+            <th>Age</th>
+            <th>From</th>
+            <th>To</th>
+            <th>Value</th>
+            <th>Txn Fee</th>
+          </tr>
+        </thead>
+        <tbody id="tx-body">
+          <tr><td colspan="8" style="text-align:center; padding:30px;">Loading blockchain data...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <script src="api.js"></script>
+  <script>
+    function timeAgo(date) {
+      const seconds = Math.floor((new Date() - date) / 1000);
+      if (seconds < 60) return seconds + ' secs ago';
+      if (seconds < 3600) return Math.floor(seconds / 60) + ' mins ago';
+      if (seconds < 86400) return Math.floor(seconds / 3600) + ' hrs ago';
+      return Math.floor(seconds / 86400) + ' days ago';
+    }
+
+    function generateHash(seed) {
+      // Very simple mock hash generator for visual effect
+      let str = "0x";
+      let chars = "0123456789abcdef";
+      // deterministic based on seed string
+      let s = 0;
+      for (let i = 0; i < seed.length; i++) s += seed.charCodeAt(i);
+      for (let i = 0; i < 64; i++) {
+        str += chars[(s + i * 13) % 16];
+      }
+      return str;
+    }
+
+    function generateAddress(role, id) {
+      let base = role === 'Shipper' ? '0x8fB' : (role === 'Receiver' ? '0xC2a' : (role === 'Admin' ? '0x0A0' : '0x71C'));
+      let s = 0;
+      if (id) {
+          for (let i = 0; i < id.length; i++) s += id.charCodeAt(i);
+      }
+      return base + s.toString(16).padStart(4, '0') + Math.floor(Math.random()*100000).toString(16).padStart(34, '0');
+    }
+
+    async function loadTransactions() {
+      try {
+        const res = await LogiTrustAPI.listShipments();
+        const shipments = res.shipments || [];
+        
+        let txs = [];
+        let baseBlock = 18459200;
+        
+        const contractAddress = generateAddress('Contract', 'LogiTrust');
+
+        shipments.forEach(s => {
+          let cDate = new Date(s.createdAt);
+          // Contract Creation
+          txs.push({
+            hash: s.onChainTxHash || generateHash(s.id + "create"),
+            method: 'createEscrow',
+            block: baseBlock + Math.floor(Math.random() * 50),
+            age: cDate,
+            from: generateAddress('Shipper', s.shipperId),
+            to: contractAddress,
+            value: s.escrowValue ? s.escrowValue + ' ETH' : '0 ETH',
+            status: 'success'
+          });
+
+          // Telemetry ping (just mock one recent one if it has readings)
+          if (s.latestReading) {
+            let rDate = new Date(s.latestReading.timestamp);
+            txs.push({
+              hash: generateHash(s.id + "ping"),
+              method: 'updateTelemetry',
+              block: baseBlock + 120 + Math.floor(Math.random() * 50),
+              age: rDate,
+              from: generateAddress('Oracle', 'Sensor'),
+              to: contractAddress,
+              value: '0 ETH',
+              status: 'success'
+            });
+          }
+
+          // State change (Release, Dispute, Refund)
+          if (s.status === 'delivered') {
+            txs.push({
+              hash: generateHash(s.id + "release"),
+              method: 'releaseEscrow',
+              block: baseBlock + 240 + Math.floor(Math.random() * 50),
+              age: new Date(new Date(s.createdAt).getTime() + 600000),
+              from: generateAddress('Receiver', s.receiverId),
+              to: contractAddress,
+              value: '0 ETH',
+              status: 'success'
+            });
+          }
+          if (s.status === 'disputed' || s.status === 'refunded' || s.status === 'reshipped') {
+            let method = s.status === 'reshipped' ? 'reShip' : (s.status === 'refunded' ? 'refundEscrow' : 'disputeEscrow');
+            txs.push({
+              hash: generateHash(s.id + "dispute"),
+              method: method,
+              block: baseBlock + 240 + Math.floor(Math.random() * 50),
+              age: new Date(new Date(s.createdAt).getTime() + 600000),
+              from: generateAddress('Receiver', s.receiverId),
+              to: contractAddress,
+              value: '0 ETH',
+              status: s.status === 'disputed' ? 'err' : 'success'
+            });
+          }
+        });
+
+        // Sort descending by date
+        txs.sort((a, b) => b.age - a.age);
+
+        document.getElementById('tx-count').textContent = txs.length;
+        
+        const tbody = document.getElementById('tx-body');
+        tbody.innerHTML = '';
+
+        if (txs.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:30px;">No transactions found</td></tr>';
+          return;
+        }
+
+        txs.forEach(tx => {
+          let statHtml = tx.status === 'success' 
+            ? `<span class="icon-info" title="Success" style="color:var(--success)">✅</span>`
+            : `<span class="icon-info" title="Failed/Disputed" style="color:var(--danger)">⚠️</span>`;
+            
+          let tr = document.createElement('tr');
+          tr.innerHTML = `
+            <td>${statHtml} <a href="#" class="hash-link">${tx.hash.substring(0, 14)}...</a></td>
+            <td><span class="method-badge">${tx.method}</span></td>
+            <td><a href="#" class="hash-link">${tx.block}</a></td>
+            <td>${timeAgo(tx.age)}</td>
+            <td><a href="#" class="hash-link" title="${tx.from}">${tx.from.substring(0,8)}...${tx.from.substring(38)}</a></td>
+            <td><span style="color:var(--text-muted)">📝</span> <a href="#" class="hash-link" title="${tx.to}">Contract</a></td>
+            <td class="value-badge">${tx.value}</td>
+            <td style="color:var(--text-muted); font-size:12px;">0.00${Math.floor(Math.random()*900+100)}</td>
+          `;
+          tbody.appendChild(tr);
+        });
+
+      } catch (e) {
+        console.error(e);
+        document.getElementById('tx-body').innerHTML = '<tr><td colspan="8" style="text-align:center; padding:30px; color:red;">Failed to load blockchain network</td></tr>';
+      }
+    }
+
+    loadTransactions();
+  </script>
+</body>
+</html>
